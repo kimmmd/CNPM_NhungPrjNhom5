@@ -1,162 +1,72 @@
-# CNPM_NhungPrjNhom5
 # Xúc xắc điện tử 8051
 
-**Chức năng:** nhấn nút, LED chạy hiệu ứng đếm chậm dần, rồi dừng ở một số ngẫu nhiên từ 1 đến 6 và hiển thị trên LED 7 đoạn.
+Đồ án CNPM Nhúng · Nhóm 5
 
-**Công cụ:**
-- SimulIDE: mô phỏng mạch.
-- Keil: viết ASM và build ra file `.hex`.
-- Python: mô phỏng thuật toán random, vẽ biểu đồ, minh họa trực quan.
+Ở trạng thái chờ, các đoạn LED sáng lần lượt. Nhấn rồi nhả nút để gieo. LED chạy ba vòng từ 1 đến 6 với tốc độ chậm dần, giữ kết quả khoảng 3 giây rồi quay lại chờ.
 
-**Sản phẩm nộp:** file `.asm`, file `.hex`, file mạch SimulIDE, script Python.
+## Demo trên SimulIDE
 
----
+1. Giải nén toàn bộ thư mục. Để `ProjectCNPMN.sim1` và `dice_8051.hex` cạnh nhau.
+2. Mở `ProjectCNPMN.sim1` bằng **SimulIDE 1.1.0-SR2**. Log dưới mạch sẽ báo **Firmware successfully loaded**. Nếu cần nạp lại, nhấp phải vào chip **8051-1**, chọn **Load firmware** và mở `dice_8051.hex`.
+3. Bật mô phỏng bằng nút **Power** trên thanh công cụ. Nhấn rồi nhả nút vuông nhỏ dưới chip, nối với P3.2. Có thể cuộn chuột để phóng to mạch.
+4. Đợi LED quay về trạng thái chờ rồi gieo lần tiếp theo.
 
-## Cấu trúc thư mục
+## Tệp dự án
 
-- `main.asm`: chương trình chính (người 1)
-- `display.asm`: hiển thị, delay, hiệu ứng chờ (người 2)
-- `input.asm`: random (người 3)
-- `quy_uoc.inc`: khai báo chung, sửa phải báo cả nhóm
-- `python/`: script mô phỏng và vẽ biểu đồ
-- `simulide/`: file mạch SimulIDE
+| Tệp | Vai trò |
+|---|---|
+| `main.asm` | Khởi tạo chip, điều khiển hiệu ứng quay và giữ kết quả |
+| `display.asm` | Bảng mã LED, trễ bằng Timer1, hiệu ứng chờ và chống rung |
+| `input.asm` | Khởi tạo Timer0 và chọn số từ 1 đến 6 |
+| `quy_uoc.inc` | Địa chỉ thanh ghi, chân nút và các hằng số thời gian |
+| `dice_8051.hex` | Firmware Intel HEX nạp trực tiếp vào SimulIDE |
+| `ProjectCNPMN.sim1` | Mạch mô phỏng |
+| `python/dice_8051_sim.py` | Giao diện LED, thống kê và nhập mẫu CSV/TXT |
 
----
+## Mạch và luồng hoạt động
 
-## 1. Thống nhất chung
+- **8051 ở 12 MHz.** Timer0 và Timer1 đều ở mode 1, đếm bằng xung nội. SimulIDE cấp xung mô phỏng theo thuộc tính **Frequency** của chip. EA ở mức cao và RST ở mức thấp khi chạy.
+- **LED 7 đoạn cathode chung.** P1.0–P1.6 đi qua bảy buffer không đảo và bảy điện trở 300 Ω riêng đến các đoạn a–g. Chân cathode chung nối GND.
+- **Nút nhấn tích cực mức thấp.** P3.2 được kéo lên 5 V qua 10 kΩ. Nhấn nút đưa P3.2 xuống GND.
+- **Chống rung bằng phần mềm.** Firmware đọc P3.2 khoảng mỗi 1 ms. Khi thấy đủ 20 mẫu thấp liên tiếp, firmware chốt số. Sau 20 mẫu cao liên tiếp, hiệu ứng quay bắt đầu. Nút bị giữ trong lúc quay hoặc hiển thị kết quả phải được nhả ổn định trước lần gieo tiếp theo.
+- **Thời gian.** Mỗi bước quay bắt đầu từ 40 ms rồi tăng 12 ms, đến 244 ms ở bước cuối. Với 18 bước, tổng thời gian quay xấp xỉ 2,6 giây. Thời gian giữ kết quả khoảng 3 giây theo đồng hồ mô phỏng.
 
-### Phần cứng
-- Chip: AT89C51 (8051).
-- Thạch anh: 12 MHz (1 chu kỳ máy = 1 µs), phải đặt đúng 12 MHz trong SimulIDE.
-- LED 7 đoạn: cathode chung (mức 1 là sáng).
-- Chân LED a→g nối P1.0 → P1.6.
-- Nút nhấn nối P3.2, một đầu xuống GND, có pull-up (nhấn = mức 0).
+## Chọn số bằng Timer0
 
-### Tài nguyên chip
-- Timer0 (mode 1): chạy tự do liên tục để lấy số ngẫu nhiên.
-- Timer1 (mode 1): dùng cho delay.
-- TMOD: chỉ chương trình chính được ghi, chương trình con không đụng vào.
-- Stack: `SP = 60H`. Sau reset SP mặc định là 07H, stack sẽ đè lên vùng thanh ghi và vùng bit, nên dời lên 60H để tránh xa vùng biến.
+Đọc TH0, TL0 rồi kiểm tra lại TH0 để lấy được giá trị 16 bit nhất quán. Bốn giá trị từ 65.532 đến 65.535 được bỏ qua. Với giá trị hợp lệ, mặt xúc xắc được tính bằng `(Timer0 mod 6) + 1`.
 
-### Chương trình con
-- `DISPLAY` (người 2): vào A = 0–6 thì hiện số, A = 7 thì hiện dấu "-"; không có đầu ra.
-- `DELAY_MS` (người 2): vào R7 = số ms (1–255); sau khi gọi R7 mất giá trị.
-- `WAIT_IDLE` (người 2): không có đầu vào; chạy hiệu ứng chờ, quay về khi đã nhấn nút, chống rung và nhả nút.
-- `GET_RANDOM` (người 3): không có đầu vào; ra A = 1–6.
-- `MAIN` (người 1): chờ → quay chậm dần → dừng ở số ngẫu nhiên → giữ khoảng 3 giây → quay lại chờ.
+Trong 65.532 giá trị hợp lệ, có đúng 10.922 giá trị cho mỗi mặt. Tỷ lệ lý thuyết 16,667% áp dụng khi đầu vào được lấy mẫu đều và độc lập. Thời điểm nhấn và nhịp kiểm tra nút quyết định mẫu trên chip, còn Python lấy mẫu giả ngẫu nhiên để so sánh hai công thức. Dữ liệu SimulIDE có thể nhập riêng vào biểu đồ để đối chiếu.
 
-### Phân vùng thanh ghi và RAM
-- R2, R3, R4: chỉ MAIN dùng (mặt đang hiện, delay hiện tại, kết quả random).
-- R5, R6, R7: chương trình con dùng (R7 là tham số của `DELAY_MS`).
-- R0, R1: dự phòng, ai dùng phải báo nhóm.
-- A, B, DPTR: tự do, nhưng chương trình con nào làm hỏng thì phải ghi chú.
-- RAM 30H–3FH: dành cho MAIN.
-- RAM từ 40H trở đi: xin cấp riêng khi cần.
+## Chạy phần Python trên Windows
 
-### Thuật toán random (ASM và Python phải giống nhau)
-Đọc TL0 lúc nhấn nút. Nếu giá trị ≥ 252 thì đọc lại, vì 256 không chia hết cho 6 nên nếu không bỏ thì mặt 1–4 sẽ ra nhiều hơn mặt 5–6. Sau đó lấy `(TL0 mod 6) + 1`.
-
-### Quy tắc làm việc
-- Mỗi file một người sửa; riêng `quy_uoc.inc` sửa phải báo cả nhóm.
-- Chỉ `main.asm` có `ORG` và `END`, và chỉ `main.asm` được build ra hex.
-- Nhãn trong chương trình con phải có tiền tố riêng để khỏi trùng giữa các file: `DLY_`, `IDL_`, `BTN_`, `RND_`, `EFF_`.
-- Trong `quy_uoc.inc`, chân bit khai báo bằng `BIT` (ví dụ `BTN BIT P3.2`), không dùng `EQU`. Hằng số và cổng (như `LED_PORT EQU P1`) thì dùng `EQU`.
-- Khi chưa có file của bạn kia, dùng bản giả (stub) chỉ gồm nhãn rồi `RET` để build thử.
-
----
-
-## 2. Danh sách công việc
-
-### Người 1: Mạch SimulIDE
-- [ ] Kiểm tra SimulIDE nạp được `.hex` của 8051 (làm ngay ngày đầu, đây là rủi ro lớn nhất).
-- [ ] Dựng mạch: 8051, thạch anh, reset, LED 7 đoạn kèm điện trở 220–330Ω, nút nhấn kèm pull-up.
-- [ ] Viết chương trình test phần cứng nhỏ (sáng từng đoạn LED, đọc nút) để chắc mạch đúng.
-
-### Người 2: ASM hiển thị, delay, hiệu ứng chờ
-- [ ] Làm bảng mã 7 đoạn, tra bằng `MOVC A,@A+DPTR`.
-- [ ] Viết `DISPLAY`.
-- [ ] Viết `DELAY_MS` (Timer1), kiểm tra đúng 1 ms trong SimulIDE.
-- [ ] Viết `WAIT_IDLE`: chạy một đoạn LED vòng quanh trong lúc chờ nhấn, đồng thời kiểm tra nút, chống rung, chờ nhả nút.
-
-### Người 3: ASM random
-- [ ] Cho Timer0 chạy tự do.
-- [ ] Viết `GET_RANDOM` theo thuật toán đã chốt.
-- [ ] (Tùy chọn) Làm thêm phương án LFSR để so sánh.
-
-### Người 4: ASM chương trình chính
-- [ ] Viết `MAIN` theo máy trạng thái.
-- [ ] Viết hiệu ứng đếm chậm dần: LED chạy 1→6 lặp lại, mỗi bước tăng delay, rồi dừng ở số ngẫu nhiên.
-- [ ] Giữ kết quả khoảng 3 giây rồi quay lại hiệu ứng chờ.
-- [ ] Ghép code các file, build ra `.hex`, chạy trên SimulIDE.
-- [ ] (Tùy chọn) Buzzer kêu theo nhịp hiệu ứng.
-
-### Người 5: Python
-- [ ] Viết lại đúng thuật toán random của ASM (bản bỏ ≥ 252, và bản `TL0 mod 6` thô để so sánh).
-- [ ] Chạy hàng chục nghìn lần, vẽ histogram phân bố 6 mặt, cho thấy độ lệch giữa các phương án.
-- [ ] Vẽ LED 7 đoạn bằng `tkinter` hoặc `matplotlib` và chạy lại hiệu ứng đếm chậm dần.
-- [ ] (Tùy chọn) Ghi 50–100 kết quả nhấn thật trong SimulIDE, nhập vào Python, vẽ so với lý thuyết.
-- [ ] (Tùy chọn, khó) Nếu SimulIDE có UART thì cho 8051 gửi kết quả ra serial để Python đọc tự động.
-
-#### Chạy mô phỏng Python
+Mở PowerShell trong thư mục đã giải nén và dùng Python 3.10 trở lên. Giao diện dùng Tkinter có trong bộ cài Python Windows thông thường.
 
 ```powershell
-python python\dice_8051_sim.py
+python .\python\dice_8051_sim.py
+python .\python\dice_8051_sim.py --trials 100000 --seed 8051 --no-gui
+python .\python\dice_8051_sim.py --samples .\ket_qua.csv
 ```
 
-Giao diện Tkinter vẽ histogram và LED 7 đoạn; không cần cài thêm thư viện. Có thể chạy nhiều lượt với seed cố định và in bảng thay vì mở giao diện:
+File mẫu chỉ gồm các số 1–6, phân tách bằng dấu phẩy hoặc xuống dòng. Có thể mở file từ nút **Tải kết quả SimulIDE…**. Biểu đồ tự mở rộng trục phần trăm để hiển thị được cả mẫu nhỏ có tỷ lệ cao, ví dụ file gồm `1,1,2`.
 
-```powershell
-python python\dice_8051_sim.py --trials 100000 --seed 8051 --no-gui
-```
+## Build lại bằng Keil µVision
 
-Để so sánh kết quả nhấn thật, truyền file CSV hoặc TXT chỉ chứa các số từ 1 đến 6 (phân cách bằng dấu phẩy hoặc xuống dòng):
+1. Tạo project C51 cho **AT89C51** tại thư mục chứa mã nguồn. Nếu Keil hỏi thêm `STARTUP.A51`, chọn **No** vì mã nguồn đã có điểm khởi động ở địa chỉ 0000H.
+2. Chỉ thêm `main.asm` vào nhóm tệp nguồn. File này tự chèn `quy_uoc.inc`, `display.asm` và `input.asm`.
+3. Trong **Options for Target → Output**, bật **Create HEX File**, đặt tên đầu ra **dice_8051**, rồi **Rebuild all target files**.
+4. Nạp file HEX vừa build vào chip trong SimulIDE. Để mạch tự tìm đúng file, đặt HEX cạnh file `.sim1` với tên `dice_8051.hex`.
 
-```powershell
-python python\dice_8051_sim.py --samples ket_qua.csv
-```
+## Kiểm tra khi demo
 
-### Phân công
-- Người 1: Kim (main, hiệu ứng đếm, ghép code).
-- Người 2: Khoa (display, delay, hiệu ứng chờ).
-- Người 3: Cường (random).
-- Người 4: Kim làm và nhóm check chung (mạch SimulIDE).
-- Người 5: Toản (Python)
----
+| Thao tác | Kết quả mong đợi |
+|---|---|
+| Bật mô phỏng | LED chạy lần lượt các đoạn a–f |
+| Nhấn rồi giữ nút | Chưa bắt đầu quay |
+| Nhả nút | LED quay ba vòng rồi hiện đúng một mặt từ 1 đến 6 |
+| Giữ nút khi LED đang quay | Không phát sinh lần gieo thứ hai |
+| Đợi hết thời gian hiển thị | LED về trạng thái chờ và sẵn sàng cho lượt tiếp theo sau khi nút được nhả |
+| Python với file mẫu `1,1,2` | Hai cột mẫu hiện đúng tỷ lệ 66,67% và 33,33% |
 
-## 3. Hướng dẫn ghép code bằng `$INCLUDE`
+## Phân công theo bản gốc
 
-`$INCLUDE` chèn nguyên nội dung file kia vào chỗ bạn viết, như copy-paste tự động. Tất cả vẫn là một chương trình duy nhất, chỉ chia nhỏ file cho dễ làm nhóm.
-
-### Khung `main.asm`
-
-```asm
-$INCLUDE (quy_uoc.inc)
-        ORG 0000H
-        LJMP START
-        ORG 0030H
-START:  ...            ; chương trình chính
-        ...
-$INCLUDE (display.asm)
-$INCLUDE (input.asm)
-        END
-```
-
-### Quy tắc khi include
-- Chỉ `main.asm` có `ORG` và `END`. File được include không có `END`, nếu không assembler sẽ dừng sớm.
-- Đặt `$INCLUDE` của các file chương trình con sau code chính (sau `LJMP START`) để CPU không chạy lọt vào giữa chương trình con khi reset.
-- Nhãn không được trùng giữa các file, dùng tiền tố đã quy ước.
-
-### Trong Keil
-- Tạo project, chỉ Add `main.asm`. Các file còn lại nằm cùng thư mục là Keil tự tìm thấy.
-- Vào Options for Target → Output, tick **Create HEX File**.
-- Nếu Add cả `display.asm` và `input.asm` vào project mà vẫn `$INCLUDE`, Keil sẽ assemble hai lần và báo lỗi trùng nhãn. Chọn một trong hai cách.
-- Nếu sửa file include mà hex không đổi, dùng **Rebuild all target files**.
-- Nếu Keil không tìm thấy file, kiểm tra file có cùng thư mục không, hoặc thêm đường dẫn vào Include Paths trong Options.
-
-### Ai cần file nào
-- Người viết riêng một phần chỉ cần file của mình, `quy_uoc.inc` và một `main_test.asm` tạm để gọi thử.
-- Người ghép (người 1) cần đủ các file mới build được hex cuối. Hex cuối chỉ lấy từ `main.asm` thật.
-
-### Cách chia sẻ file
-- Dùng git trên repo này: mỗi người commit file của mình, người ghép `git pull`. Nếu chưa quen git thì dùng GitHub Desktop.
-- Mỗi người làm trên nhánh riêng (ví dụ `nguoi2-display`), xong thì tạo Pull Request vào `main`. Cách này tránh ghi đè file của nhau.
+Kim phụ trách chương trình chính, hiệu ứng quay và ghép code. Khoa phụ trách hiển thị, thời gian trễ và hiệu ứng chờ. Cường phụ trách phần random. Kim và nhóm cùng kiểm tra mạch SimulIDE. Toản phụ trách phần Python.

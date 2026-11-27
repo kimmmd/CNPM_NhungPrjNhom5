@@ -1,12 +1,24 @@
+; AT89C51, 12 MHz, LED cathode chung. P1.0..P1.6 -> a..g.
+; Khai bao SFR/bit truc tiep de build voi $NOMOD51.
+SP         DATA 081H
+TIMER_MODE DATA 089H
+TIMER0_LO  DATA 08AH
+TIMER1_LO  DATA 08BH
+TIMER0_HI  DATA 08CH
+TIMER1_HI  DATA 08DH
+LED_PORT   DATA 090H
+IRQ_ENABLE DATA 0A8H
+REG_B      DATA 0F0H
+TR0        BIT  08CH
+TF0        BIT  08DH
+TR1        BIT  08EH
+TF1        BIT  08FH
+BTN        BIT  0B2H
+ROLL_VALUE DATA 030H
 
---- Phan cung ---
-; Chip AT89C51, thach anh 12 MHz (1 chu ky may = 1 us)
-; LED 7 doan CATHODE CHUNG (muc 1 la sang)
-; LED a..g noi P1.0..P1.6
-
-LED_PORT  EQU  P1          ; cong noi LED 7 doan
-BTN       BIT  P3.2        ; nut nhan, nhan = 0
-
-; --- Ma dac biet cho DISPLAY ---
-; A = 0..6 hien so, A = 7 hien dau "-"
-DASH      EQU  7
+DASH       EQU  7
+DEBOUNCE   EQU  20
+IDLE_MS    EQU  80
+SPIN_STEPS EQU  18
+SPIN_FIRST EQU  40
+SPIN_INC   EQU  12
