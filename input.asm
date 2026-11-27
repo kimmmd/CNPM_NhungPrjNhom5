@@ -1,22 +1,40 @@
+; Timer0 dem tu do o mode 1, do MAIN cau hinh.
 RND_INIT_TIMER0:
-        CLR     TR0             ; dung de nap gia tri ban dau
-        MOV     TH0,#00H
-        MOV     TL0,#00H
+        CLR     TR0
+        MOV     TIMER0_HI,#00H
+        MOV     TIMER0_LO,#00H
         CLR     TF0
-        SETB    TR0             ; Timer0 bat dau dem lien tuc
+        SETB    TR0
         RET
 
+; Tra A=1..6. Thay doi B, C, R5, R7. Doc dong nhat TH0:TL0.
 GET_RANDOM:
 RND_READ:
-        MOV     A,TL0           ; lay mau bo dem 8 bit
-        MOV     R5,A            ; giu mau goc de chia
+        MOV     A,TIMER0_HI
+        MOV     R5,TIMER0_LO
+        CJNE    A,TIMER0_HI,RND_READ    ; doc lai neu TL0 vua tran
+        CJNE    A,#0FFH,RND_REDUCE
+        MOV     A,R5
         CLR     C
-        SUBB    A,#0FCH         ; so sanh mau voi 252
-        JNC     RND_READ        ; mau >= 252: doc lai
+        SUBB    A,#0FCH
+        JNC     RND_READ              ; bo FFFCh..FFFFh
+        MOV     A,#0FFH
 
-        MOV     A,R5            ; khoi phuc mau 0..251
-        MOV     B,#06H
-        DIV     AB              ; B = mau mod 6
-        MOV     A,B
-        INC     A               ; 0..5 -> 1..6
+RND_REDUCE:
+        ; 256 mod 6 = 4. Chi can lay TH0 mod 3 truoc khi nhan 4.
+        MOV     REG_B,#3
+        DIV     AB
+        MOV     A,REG_B
+        RL      A
+        RL      A
+        MOV     R7,A
+        MOV     A,R5
+        MOV     REG_B,#6
+        DIV     AB
+        MOV     A,REG_B
+        ADD     A,R7
+        MOV     REG_B,#6
+        DIV     AB
+        MOV     A,REG_B
+        INC     A
         RET
