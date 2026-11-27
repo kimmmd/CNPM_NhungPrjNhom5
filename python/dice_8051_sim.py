@@ -1,4 +1,4 @@
-"""Mô phỏng xúc xắc 8051 và thuật toán lấy số từ Timer0."""
+"""Mô phỏng thuật toán Timer0 và hiệu ứng LED của xúc xắc 8051."""
 
 from __future__ import annotations
 
@@ -7,12 +7,19 @@ import csv
 import random
 import sys
 from collections import Counter
+from math import ceil
 from pathlib import Path
 from typing import Optional, Sequence
 
 
 FACE_COUNT = 6
-TL0_LIMIT = 252
+TIMER0_SIZE = 65_536
+TIMER0_LIMIT = TIMER0_SIZE - TIMER0_SIZE % FACE_COUNT
+SPIN_STEPS = 18
+SPIN_FIRST_MS = 40
+SPIN_INCREMENT_MS = 12
+IDLE_MS = 80
+HOLD_MS = 3000
 COLORS = {
     "asm": "#2e8b57",
     "raw": "#377eb8",
@@ -39,11 +46,11 @@ def random_raw(rng: random.Random) -> int:
 
 
 def random_asm(rng: random.Random) -> int:
-    """Mô phỏng GET_RANDOM: bỏ TL0 >= 252 rồi tính (TL0 mod 6) + 1."""
+    """Mô phỏng GET_RANDOM với đầu vào Timer0 16 bit phân bố đều."""
     while True:
-        tl0 = rng.randrange(256)
-        if tl0 < TL0_LIMIT:
-            return tl0 % FACE_COUNT + 1
+        timer_value = rng.randrange(TIMER0_SIZE)
+        if timer_value < TIMER0_LIMIT:
+            return timer_value % FACE_COUNT + 1
 
 
 def simulate(trials: int, seed: Optional[int] = None) -> tuple[Counter, Counter]:
@@ -99,7 +106,7 @@ def print_report(
 ) -> None:
     asm_theory, raw_theory = theoretical_probabilities()
     print(f"Số lượt mô phỏng: {trials:,}")
-    print("Mặt | ASM bỏ TL0 >= 252 | TL0 mod 6 thô")
+    print("Mặt | Timer0 16 bit (mô hình ASM) | TL0 mod 6 thô")
     for face in range(1, FACE_COUNT + 1):
         asm_percent = asm_counts[face] * 100 / trials
         raw_percent = raw_counts[face] * 100 / trials
@@ -131,14 +138,15 @@ def launch_gui(
             self.root.title("Xúc xắc điện tử 8051")
             self.root.minsize(900, 570)
             self.root.configure(bg="#f4f6fa")
+            self.seed = seed
             self.rng = random.Random(seed)
             self.asm_counts: Counter = Counter()
             self.raw_counts: Counter = Counter()
             self.sample_counts = sample_counts
             self.is_spinning = False
             self.spin_step = 0
-            self.spin_total = 20
-            self.current_face = 1
+            self.idle_step = 0
+            self.roll_result = 1
 
             style = ttk.Style(root)
             style.configure("TFrame", background="#f4f6fa")
@@ -155,8 +163,8 @@ def launch_gui(
             ttk.Label(
                 outer,
                 text=(
-                    "So sánh lấy TL0 thô với GET_RANDOM trong input.asm "
-                    "(loại mẫu từ 252 đến 255)."
+                    "So sánh TL0 thô với GET_RANDOM dùng Timer0 16 bit "
+                    "(loại mẫu 65.532–65.535)."
                 ),
                 style="Hint.TLabel",
             ).pack(anchor="w", pady=(2, 12))
@@ -225,7 +233,7 @@ def launch_gui(
                 justify="left",
                 style="Hint.TLabel",
             ).pack(fill="x", pady=(12, 0))
-            self.draw_led("-")
+            self.start_idle()
             self.run_simulation()
 
         def run_simulation(self) -> None:
@@ -237,14 +245,14 @@ def launch_gui(
                 messagebox.showerror("Số lượt không hợp lệ", "Nhập số nguyên lớn hơn 0.")
                 return
 
-            self.asm_counts, self.raw_counts = simulate(count, self.rng.getrandbits(64))
+            self.asm_counts, self.raw_counts = simulate(count, self.seed)
             self.update_summary(count)
             self.draw_chart()
 
         def update_summary(self, count: int) -> None:
             asm_theory, raw_theory = theoretical_probabilities()
             lines = [
-                f"ASM: bỏ 252–255 → mỗi mặt lý thuyết "
+                f"Timer0 16 bit, đầu vào đều → mỗi mặt lý thuyết "
                 f"{asm_theory[0] * 100:.3f}%.  "
                 f"TL0 thô: mặt 1–4 = {raw_theory[0] * 100:.3f}%; "
                 f"mặt 5–6 = {raw_theory[4] * 100:.3f}%.",
@@ -269,8 +277,24 @@ def launch_gui(
             left, right, top, bottom = 52, 18, 30, 58
             plot_width = width - left - right
             plot_height = height - top - bottom
-            max_percent = 25.0
-            for tick in range(0, 26, 5):
+            sources = [
+                ("Timer0 16 bit", self.asm_counts, COLORS["asm"]),
+                ("TL0 mod 6 thô", self.raw_counts, COLORS["raw"]),
+            ]
+            if self.sample_counts:
+                sources.append(("SimulIDE", self.sample_counts, COLORS["samples"]))
+            percentages = []
+            for label, counts, color in sources:
+                total = sum(counts.values())
+                values = [
+                    100 * counts[face] / total if total else 0
+                    for face in range(1, FACE_COUNT + 1)
+                ]
+                percentages.append((label, values, color))
+            peak = max(max(values) for _, values, _ in percentages)
+            tick_step = 5 if peak <= 25 else 10 if peak <= 50 else 20
+            max_percent = max(25, ceil(peak / tick_step) * tick_step)
+            for tick in range(0, max_percent + 1, tick_step):
                 y = top + plot_height * (1 - tick / max_percent)
                 canvas.create_line(left, y, width - right, y, fill=COLORS["grid"])
                 canvas.create_text(
@@ -282,26 +306,14 @@ def launch_gui(
                     font=("Segoe UI", 8),
                 )
 
-            sources = [
-                ("ASM bỏ ≥252", self.asm_counts, COLORS["asm"]),
-                ("TL0 mod 6 thô", self.raw_counts, COLORS["raw"]),
-            ]
-            if self.sample_counts:
-                sources.append(
-                    ("SimulIDE", self.sample_counts, COLORS["samples"])
-                )
             group_width = plot_width / FACE_COUNT
             bar_group_width = group_width * 0.72
             bar_width = bar_group_width / len(sources)
 
             for index, face in enumerate(range(1, FACE_COUNT + 1)):
                 group_x = left + index * group_width
-                for source_index, source in enumerate(sources):
-                    counts = source[1]
-                    color = source[2]
-                    total = sum(counts.values())
-                    percent = counts[face] * 100 / total if total else 0
-                    bar_height = min(percent, max_percent) / max_percent * plot_height
+                for source_index, (_, values, color) in enumerate(percentages):
+                    bar_height = values[index] / max_percent * plot_height
                     x = (
                         group_x
                         + (group_width - bar_group_width) / 2
@@ -348,9 +360,11 @@ def launch_gui(
                 )
                 legend_x += 142 if len(sources) == 2 else 120
 
-        def draw_led(self, face: object) -> None:
+        def draw_led(self, face: int | str) -> None:
+            self.draw_segments(SEGMENTS[face], str(face))
+
+        def draw_segments(self, active: str, value: str = "") -> None:
             self.led.delete("all")
-            active = SEGMENTS.get(face, "")
             coordinates = {
                 "a": (48, 24, 132, 24, 122, 34, 58, 34),
                 "b": (134, 28, 144, 38, 144, 98, 134, 108),
@@ -366,11 +380,10 @@ def launch_gui(
                     fill="#ff342e" if segment in active else "#47201f",
                     outline="",
                 )
-            shown = face if isinstance(face, int) else "-"
             self.led.create_text(
                 90,
                 215,
-                text=f"P1.0–P1.6  |  {shown}",
+                text=f"P1.0–P1.6  |  {value}" if value else "P1.0–P1.6",
                 fill="#c6c9d0",
                 font=("Segoe UI", 8),
             )
@@ -399,40 +412,51 @@ def launch_gui(
             self.is_spinning = True
             self.roll_button.state(["disabled"])
             self.spin_step = 0
-            self.spin_total = self.rng.randint(18, 24)
-            self.current_face = self.rng.randint(1, FACE_COUNT)
+            self.roll_result = random_asm(self.rng)
             self.status_var.set("Đang quay…")
             self.spin_tick()
 
         def spin_tick(self) -> None:
-            if self.spin_step >= self.spin_total:
-                result = random_asm(self.rng)
-                self.draw_led(result)
-                self.status_var.set(f"Kết quả: {result}  ·  giữ 3 giây")
-                self.root.after(3000, self.finish_roll)
+            if self.spin_step >= SPIN_STEPS:
+                self.draw_led(self.roll_result)
+                self.status_var.set(f"Kết quả: {self.roll_result}  ·  giữ 3 giây")
+                self.root.after(HOLD_MS, self.finish_roll)
                 return
 
-            self.current_face = self.current_face % FACE_COUNT + 1
-            self.draw_led(self.current_face)
+            self.draw_led(self.spin_step % FACE_COUNT + 1)
+            delay_ms = SPIN_FIRST_MS + SPIN_INCREMENT_MS * self.spin_step
             self.spin_step += 1
-            progress = self.spin_step / self.spin_total
-            delay_ms = int(45 + 360 * progress**2)
             self.root.after(delay_ms, self.spin_tick)
 
         def finish_roll(self) -> None:
-            self.draw_led("-")
-            self.status_var.set("Chờ nhấn")
             self.is_spinning = False
             self.roll_button.state(["!disabled"])
+            self.start_idle()
 
-    root = tk.Tk()
+        def start_idle(self) -> None:
+            self.status_var.set("Chờ nhấn")
+            self.draw_led("-")
+            self.idle_step = 0
+            self.root.after(IDLE_MS, self.animate_idle)
+
+        def animate_idle(self) -> None:
+            if self.is_spinning:
+                return
+            self.draw_segments("abcdef"[self.idle_step])
+            self.idle_step = (self.idle_step + 1) % FACE_COUNT
+            self.root.after(IDLE_MS, self.animate_idle)
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        raise RuntimeError(str(error)) from error
     DiceApp(root)
     root.mainloop()
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="So sánh mô phỏng random TL0 cho xúc xắc 8051."
+        description="So sánh hai cách lấy số từ Timer0 cho xúc xắc 8051."
     )
     parser.add_argument(
         "--trials",
@@ -474,14 +498,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    asm_counts, raw_counts = simulate(args.trials, args.seed)
     if args.no_gui:
+        asm_counts, raw_counts = simulate(args.trials, args.seed)
         print_report(args.trials, asm_counts, raw_counts, sample_counts)
         return 0
 
     try:
         launch_gui(args.trials, args.seed, sample_counts)
-    except ImportError as error:
+    except (ImportError, RuntimeError) as error:
         print(
             f"Không mở được giao diện Tkinter: {error}\n"
             "Hãy chạy lại với --no-gui để xem bảng kết quả.",
