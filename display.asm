@@ -1,22 +1,30 @@
-
-; =========================================
-; DISPLAY - Hien thi so 0 den 6 hoac dau "-"
-; Dau vao: A = 0..6, A = 7 hien dau "-"
-; Dau ra: LED 7 doan tai P1
-; =========================================
-
 DISPLAY:
-    MOV DPTR, #DLY_SEG_TABLE
-    MOVC A, @A+DPTR
-    MOV P1, A
+    MOV DPTR,#DSP_TABLE
+    MOVC A,@A+DPTR
+    MOV P1,A
     RET
 
-DLY_SEG_TABLE:
-    DB 03FH
-    DB 006H
-    DB 05BH
-    DB 04FH
-    DB 066H
-    DB 06DH
-    DB 07DH
-    DB 040H
+DSP_TABLE:
+    DB 03FH,006H,05BH,04FH
+    DB 066H,06DH,07DH,040H
+
+DELAY_MS:
+    MOV R6,R7
+
+DLY_LOOP:
+    CLR TR1
+    MOV TH1,#0FCH
+    MOV TL1,#018H
+
+    CLR TF1
+    SETB TR1
+
+DLY_WAIT:
+    JNB TF1,DLY_WAIT
+
+    CLR TR1
+    CLR TF1
+
+    DJNZ R6,DLY_LOOP
+
+    RET
